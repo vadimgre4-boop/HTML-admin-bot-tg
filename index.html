@@ -442,7 +442,9 @@
     (function () {
       'use strict';
 
-      const DEFAULT_API_BASE = 'https://bot-1798313206-4413-pupit666.bothost.tech';
+      const FALLBACK_API_BASES = [
+        'https://bot-1798313206-4413-pupit666.bothost.tech'
+      ];
 
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
       if (tg) {
@@ -451,11 +453,23 @@
 
       const params = new URLSearchParams(window.location.search);
       const queryApiBase = (params.get('api_base') || '').trim().replace(/\/+$/, '');
+      const savedApiBase = (localStorage.getItem('admin_api_base') || '').trim().replace(/\/+$/, '');
       const isSameOriginAdmin = window.location.pathname.endsWith('/admin');
-      const API_BASE = queryApiBase || (isSameOriginAdmin ? window.location.origin : DEFAULT_API_BASE);
+
+      const candidateBases = Array.from(new Set([
+        queryApiBase,
+        isSameOriginAdmin ? window.location.origin : '',
+        savedApiBase,
+        ...FALLBACK_API_BASES
+      ].filter(Boolean)));
+
+      let activeApiBase = candidateBases[0] || window.location.origin;
 
       const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || {};
-      const ownerId = Number(tgUser.id || params.get('owner_id') || 0);
+      const ownerId = Number(tgUser.id || params.get('owner_id') || localStorage.getItem('admin_owner_id') || 0);
+      if (ownerId) {
+        try { localStorage.setItem('admin_owner_id', String(ownerId)); } catch (e) {}
+      }
       const ownerUsername = String(tgUser.username || params.get('owner_username') || '');
       const tgInitData = String((tg && tg.initData) || '');
 
@@ -498,13 +512,9 @@
         return h;
       }
 
-      async function api(path, method = 'GET', body = null) {
-        if (!ownerId) {
-          throw new Error('Не определён owner_id (откройте панель из Telegram или передайте ?owner_id=...)');
-        }
+      async function fetchWithBase(baseUrl, path, method, body) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 15000);
-
+        const timer = setTimeout(() => controller.abort(), 12000);
         const opts = {
           method,
           headers: headers(),
@@ -512,31 +522,57 @@
           signal: controller.signal
         };
         if (body !== null) opts.body = JSON.stringify(body);
-
-        let res;
         try {
-          res = await fetch(`${API_BASE}${path}`, opts);
-        } catch (err) {
-          if (err && err.name === 'AbortError') {
-            throw new Error(`Таймаут запроса к ${API_BASE}`);
-          }
-          throw new Error(`Failed to fetch (${API_BASE}) — проверьте CORS, SSL и запущен ли бэкенд`);
+          return await fetch(`${baseUrl}${path}`, opts);
         } finally {
           clearTimeout(timer);
         }
+      }
 
-        const raw = await res.text();
-        let data = {};
-        try {
-          data = raw ? JSON.parse(raw) : {};
-        } catch {
-          throw new Error(`Сервер вернул не JSON (${res.status}): ${raw.slice(0, 90)}`);
+      async function api(path, method = 'GET', body = null) {
+        if (!ownerId) {
+          throw new Error('Не определён owner_id (откройте панель из Telegram или передайте ?owner_id=...)');
         }
 
-        if (!res.ok || data.ok === false) {
-          throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        const basesToTry = [activeApiBase, ...candidateBases.filter(b => b !== activeApiBase)];
+        let lastNetError = null;
+        let lastHttpError = null;
+
+        for (const baseUrl of basesToTry) {
+          let res;
+          try {
+            res = await fetchWithBase(baseUrl, path, method, body);
+          } catch (err) {
+            lastNetError = err;
+            continue;
+          }
+
+          const raw = await res.text();
+          let data = {};
+          try {
+            data = raw ? JSON.parse(raw) : {};
+          } catch {
+            lastHttpError = new Error(`Сервер вернул не JSON (${res.status}): ${raw.slice(0, 90)}`);
+            if (res.status === 404 || res.status === 502 || res.status === 503) continue;
+            throw lastHttpError;
+          }
+
+          if (!res.ok || data.ok === false) {
+            lastHttpError = new Error(data.detail || data.error || `HTTP ${res.status}`);
+            if (res.status === 404 || res.status === 502 || res.status === 503) continue;
+            throw lastHttpError;
+          }
+
+          activeApiBase = baseUrl;
+          try { localStorage.setItem('admin_api_base', baseUrl); } catch (e) {}
+          return data;
         }
-        return data;
+
+        if (lastHttpError) throw lastHttpError;
+        if (lastNetError && lastNetError.name === 'AbortError') {
+          throw new Error(`Таймаут запроса к ${activeApiBase}`);
+        }
+        throw new Error(`Failed to fetch (${basesToTry.join(', ')})`);
       }
 
       function renderBots() {
