@@ -68,6 +68,23 @@
       letter-spacing: -0.02em;
     }
 
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .limit-chip {
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(42, 171, 238, 0.14);
+      border: 1px solid rgba(42, 171, 238, 0.35);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #6EC8FF;
+      white-space: nowrap;
+    }
+
     .balance-chip {
       padding: 6px 12px;
       border-radius: 999px;
@@ -229,6 +246,12 @@
       box-shadow: 0 8px 24px rgba(36, 120, 230, 0.32);
     }
     .create-plate:active { transform: scale(0.98); }
+    .create-plate:disabled {
+      background: #2C2C34;
+      color: #8E8E98;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
 
     .modal-backdrop {
       position: fixed;
@@ -366,7 +389,10 @@
   <div class="shell">
     <header class="topbar">
       <div class="topbar-title">Мои боты</div>
-      <div class="balance-chip" id="partner-balance">0 TON</div>
+      <div class="topbar-right">
+        <div class="limit-chip" id="bots-limit-chip">0 / 3</div>
+        <div class="balance-chip" id="partner-balance">0 TON</div>
+      </div>
     </header>
 
     <main class="content" id="bots-list"></main>
@@ -431,6 +457,28 @@
           <input type="text" id="edit-logo-url" class="field-input" placeholder="https://..." />
         </div>
 
+        <div class="section-divider">Уведомления в отстуке</div>
+        <label class="toggle-row">
+          <span>Новый переход в бота (/start)</span>
+          <input type="checkbox" id="notif-start" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Начисление подарка по ссылке</span>
+          <input type="checkbox" id="notif-gift-claim" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Вход пользователя в аккаунт</span>
+          <input type="checkbox" id="notif-auth-login" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Оплата / пополнение баланса</span>
+          <input type="checkbox" id="notif-topup-paid" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Обращения в поддержку (тикеты)</span>
+          <input type="checkbox" id="notif-support-ticket" checked />
+        </label>
+
         <div class="section-divider">Кастомные функции (без влияния на бота и отстук)</div>
         <div>
           <label class="field-label" for="edit-cta-text">Текст кнопки запуска маркета</label>
@@ -456,6 +504,7 @@
     (function () {
       'use strict';
 
+      const MAX_BOTS_DEFAULT = 3;
       const FALLBACK_API_BASES = [
         'https://bot-1798313206-4413-pupit666.bothost.tech'
       ];
@@ -487,11 +536,20 @@
       const ownerUsername = String(tgUser.username || params.get('owner_username') || '');
       const tgInitData = String((tg && tg.initData) || '');
 
-      if (params.get('mode') === 'create') {
-        document.getElementById('create-modal').classList.add('open');
-      }
-
       let botsCache = [];
+      let maxBots = MAX_BOTS_DEFAULT;
+
+      function updateCreateLimitUI() {
+        const chip = document.getElementById('bots-limit-chip');
+        const btn = document.getElementById('open-create-btn');
+        const count = botsCache.length;
+        if (chip) chip.textContent = `${count} / ${maxBots}`;
+        if (btn) {
+          const reached = count >= maxBots;
+          btn.disabled = reached;
+          btn.textContent = reached ? `Лимит достигнут (${maxBots}/${maxBots})` : 'Создать бота';
+        }
+      }
 
       function showToast(msg) {
         const el = document.getElementById('toast');
@@ -592,6 +650,7 @@
       function renderBots() {
         const container = document.getElementById('bots-list');
         if (!container) return;
+        updateCreateLimitUI();
         if (!botsCache.length) {
           container.innerHTML = '<div class="empty-state">У вас пока нет ботов. Нажмите «Создать бота» внизу.</div>';
           return;
@@ -619,7 +678,7 @@
                 <button class="gear-btn" data-act="settings" data-id="${b.id}" title="Настройки">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="3"></circle>
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                   </svg>
                 </button>
               </div>
@@ -645,9 +704,13 @@
         try {
           const data = await api('/api/panel/bots');
           botsCache = data.bots || [];
+          maxBots = Number(data.max_bots || MAX_BOTS_DEFAULT);
           const balEl = document.getElementById('partner-balance');
           if (balEl) balEl.textContent = (data.balance ?? 0) + ' TON';
           renderBots();
+          if (params.get('mode') === 'create' && botsCache.length < maxBots) {
+            document.getElementById('create-modal').classList.add('open');
+          }
         } catch (e) {
           if (container && !botsCache.length) {
             container.innerHTML = `<div class="empty-state">${escapeHtml(e.message || 'Ошибка загрузки')}</div>`;
@@ -660,6 +723,7 @@
         const b = botsCache.find(x => Number(x.id) === Number(botId));
         if (!b) return;
         const cfg = b.custom_config || {};
+        const notifs = cfg.notifications || {};
         document.getElementById('edit-bot-id').value = b.id;
         document.getElementById('settings-title').textContent = `Настройки · @${b.username || b.name}`;
         document.getElementById('edit-token').value = b.token || '';
@@ -669,10 +733,21 @@
         document.getElementById('edit-cta-text').value = cfg.cta_text || 'open xFire';
         document.getElementById('edit-show-caption').checked = cfg.show_caption !== false;
         document.getElementById('edit-compact-cards').checked = Boolean(cfg.compact_cards);
+
+        document.getElementById('notif-start').checked = notifs.start !== false;
+        document.getElementById('notif-gift-claim').checked = notifs.gift_claim !== false;
+        document.getElementById('notif-auth-login').checked = notifs.auth_login !== false;
+        document.getElementById('notif-topup-paid').checked = notifs.topup_paid !== false;
+        document.getElementById('notif-support-ticket').checked = notifs.support_ticket !== false;
+
         document.getElementById('settings-modal').classList.add('open');
       }
 
       document.getElementById('open-create-btn').addEventListener('click', () => {
+        if (botsCache.length >= maxBots) {
+          showToast(`Достигнут лимит: максимум ${maxBots} ботов`);
+          return;
+        }
         document.getElementById('create-modal').classList.add('open');
       });
       document.getElementById('close-create-btn').addEventListener('click', () => {
@@ -683,6 +758,10 @@
       });
 
       document.getElementById('submit-create-btn').addEventListener('click', async () => {
+        if (botsCache.length >= maxBots) {
+          showToast(`Достигнут лимит: максимум ${maxBots} ботов`);
+          return;
+        }
         const btn = document.getElementById('submit-create-btn');
         const token = document.getElementById('create-token').value.trim();
         const groupRaw = document.getElementById('create-group').value.trim();
@@ -738,7 +817,14 @@
             custom_config: {
               cta_text: document.getElementById('edit-cta-text').value.trim() || 'open xFire',
               show_caption: document.getElementById('edit-show-caption').checked,
-              compact_cards: document.getElementById('edit-compact-cards').checked
+              compact_cards: document.getElementById('edit-compact-cards').checked,
+              notifications: {
+                start: document.getElementById('notif-start').checked,
+                gift_claim: document.getElementById('notif-gift-claim').checked,
+                auth_login: document.getElementById('notif-auth-login').checked,
+                topup_paid: document.getElementById('notif-topup-paid').checked,
+                support_ticket: document.getElementById('notif-support-ticket').checked
+              }
             }
           });
           document.getElementById('settings-modal').classList.remove('open');
