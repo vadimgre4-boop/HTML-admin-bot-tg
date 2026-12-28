@@ -168,6 +168,7 @@
       transition: transform 0.12s ease, filter 0.15s ease;
     }
     .btn:active { transform: scale(0.97); filter: brightness(0.92); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-primary {
       background: linear-gradient(180deg, #399BFF 0%, #2478E6 100%);
       border: none;
@@ -319,6 +320,7 @@
       padding: 56px 20px;
       color: var(--muted);
       font-size: 14px;
+      line-height: 1.5;
     }
 
     .toast {
@@ -440,7 +442,7 @@
     (function () {
       'use strict';
 
-      const API_BASE = 'https://bot-1798313206-4413-pupit666.bothost.tech';
+      const DEFAULT_API_BASE = 'https://bot-1798313206-4413-pupit666.bothost.tech';
 
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
       if (tg) {
@@ -448,9 +450,14 @@
       }
 
       const params = new URLSearchParams(window.location.search);
+      const queryApiBase = (params.get('api_base') || '').trim().replace(/\/+$/, '');
+      const isSameOriginAdmin = window.location.pathname.endsWith('/admin');
+      const API_BASE = queryApiBase || (isSameOriginAdmin ? window.location.origin : DEFAULT_API_BASE);
+
       const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || {};
       const ownerId = Number(tgUser.id || params.get('owner_id') || 0);
-      const ownerUsername = String(tgUser.username || '');
+      const ownerUsername = String(tgUser.username || params.get('owner_username') || '');
+      const tgInitData = String((tg && tg.initData) || '');
 
       if (params.get('mode') === 'create') {
         document.getElementById('create-modal').classList.add('open');
@@ -464,7 +471,7 @@
         el.textContent = msg;
         el.classList.add('show');
         clearTimeout(el._t);
-        el._t = setTimeout(() => el.classList.remove('show'), 2800);
+        el._t = setTimeout(() => el.classList.remove('show'), 3600);
       }
 
       function escapeHtml(str) {
@@ -482,19 +489,43 @@
       }
 
       function headers() {
-        return {
+        const h = {
           'Content-Type': 'application/json',
           'X-Owner-Id': String(ownerId),
           'X-Owner-Username': ownerUsername
         };
+        if (tgInitData) h['X-Telegram-Init-Data'] = tgInitData;
+        return h;
       }
 
       async function api(path, method = 'GET', body = null) {
-        const opts = { method, headers: headers() };
-        if (body !== null) opts.body = JSON.stringify(body);
-        const res = await fetch(`${API_BASE}${path}`, opts);
-        const raw = await res.text();
+        if (!ownerId) {
+          throw new Error('Не определён owner_id (откройте панель из Telegram или передайте ?owner_id=...)');
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
 
+        const opts = {
+          method,
+          headers: headers(),
+          mode: 'cors',
+          signal: controller.signal
+        };
+        if (body !== null) opts.body = JSON.stringify(body);
+
+        let res;
+        try {
+          res = await fetch(`${API_BASE}${path}`, opts);
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            throw new Error(`Таймаут запроса к ${API_BASE}`);
+          }
+          throw new Error(`Failed to fetch (${API_BASE}) — проверьте CORS, SSL и запущен ли бэкенд`);
+        } finally {
+          clearTimeout(timer);
+        }
+
+        const raw = await res.text();
         let data = {};
         try {
           data = raw ? JSON.parse(raw) : {};
@@ -554,6 +585,13 @@
       }
 
       async function loadBots() {
+        const container = document.getElementById('bots-list');
+        if (!ownerId) {
+          if (container) {
+            container.innerHTML = '<div class="empty-state">Не передан owner_id. Откройте мини-приложение из бота или добавьте ?owner_id=ВАШ_ID.</div>';
+          }
+          return;
+        }
         try {
           const data = await api('/api/panel/bots');
           botsCache = data.bots || [];
@@ -561,6 +599,9 @@
           if (balEl) balEl.textContent = (data.balance ?? 0) + ' TON';
           renderBots();
         } catch (e) {
+          if (container && !botsCache.length) {
+            container.innerHTML = `<div class="empty-state">${escapeHtml(e.message || 'Ошибка загрузки')}</div>`;
+          }
           showToast(e.message || 'Ошибка загрузки');
         }
       }
@@ -592,10 +633,23 @@
       });
 
       document.getElementById('submit-create-btn').addEventListener('click', async () => {
+        const btn = document.getElementById('submit-create-btn');
         const token = document.getElementById('create-token').value.trim();
-        const groupChatId = Number(document.getElementById('create-group').value.trim());
+        const groupRaw = document.getElementById('create-group').value.trim();
+        const groupChatId = Number(groupRaw);
         const marketName = document.getElementById('create-market-name').value.trim() || 'xFire market';
         const logoUrl = document.getElementById('create-logo-url').value.trim();
+
+        if (!token || !token.includes(':')) {
+          showToast('Введите корректный токен бота');
+          return;
+        }
+        if (!/^-?\d+$/.test(groupRaw) || Number.isNaN(groupChatId)) {
+          showToast('Введите числовой ID группы');
+          return;
+        }
+
+        btn.disabled = true;
         try {
           await api('/api/panel/bots', 'POST', {
             token,
@@ -609,15 +663,26 @@
           await loadBots();
         } catch (e) {
           showToast(e.message);
+        } finally {
+          btn.disabled = false;
         }
       });
 
       document.getElementById('save-settings-btn').addEventListener('click', async () => {
+        const btn = document.getElementById('save-settings-btn');
         const botId = Number(document.getElementById('edit-bot-id').value);
+        const groupRaw = document.getElementById('edit-group').value.trim();
+        const groupChatId = Number(groupRaw);
+        if (!/^-?\d+$/.test(groupRaw) || Number.isNaN(groupChatId)) {
+          showToast('Введите числовой ID группы');
+          return;
+        }
+
+        btn.disabled = true;
         try {
           await api(`/api/panel/bots/${botId}/settings`, 'POST', {
             token: document.getElementById('edit-token').value.trim(),
-            group_chat_id: Number(document.getElementById('edit-group').value.trim()),
+            group_chat_id: groupChatId,
             market_name: document.getElementById('edit-market-name').value.trim() || 'xFire market',
             logo_url: document.getElementById('edit-logo-url').value.trim(),
             custom_config: {
@@ -631,6 +696,8 @@
           await loadBots();
         } catch (e) {
           showToast(e.message);
+        } finally {
+          btn.disabled = false;
         }
       });
 
@@ -644,6 +711,7 @@
           openSettings(botId);
           return;
         }
+        btn.disabled = true;
         try {
           if (act === 'delete') {
             await api(`/api/panel/bots/${botId}`, 'DELETE');
@@ -655,6 +723,8 @@
           await loadBots();
         } catch (err) {
           showToast(err.message);
+        } finally {
+          btn.disabled = false;
         }
       });
 
